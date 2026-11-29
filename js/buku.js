@@ -239,38 +239,14 @@
           </ol>
         </div>`;
 
-      // Konten bab
+      // Konten bab — satu bab per halaman
       const body = document.createElement("div");
       body.className = "buku-content-body";
       body.setAttribute("aria-label", `Isi buku ${esc(book.title)}`);
 
-      chapters.forEach((ch, idx) => {
-        const isLast = idx === chapters.length - 1;
-        const next   = !isLast ? chapters[idx + 1] : null;
-
-        const section = document.createElement("section");
-        section.className = "bab-section";
-        section.id        = ch.id;
-        section.setAttribute("aria-label", `Bab ${ch.num}: ${ch.title}`);
-
-        section.innerHTML = `
-          <div class="bab-header">
-            <span class="bab-num-label">Bab ${ch.num}</span>
-            <h2 class="bab-judul-display">${esc(ch.title)}</h2>
-          </div>
-          <div class="bab-isi-display">${ch.content}</div>
-          ${next ? `
-          <a href="#${next.id}" class="bab-next-link" aria-label="Lanjut ke ${esc(next.title)}">
-            <span class="bab-next-label">Bab berikutnya:</span>
-            ${esc(next.title)} →
-          </a>` : `
-          <div style="margin-top:32px;padding-top:20px;border-top:1px solid var(--border);
-            text-align:center;color:var(--text-muted);font-size:.85rem">
-            🎉 Selesai membaca
-          </div>`}`;
-
-        body.appendChild(section);
-      });
+      const stage = document.createElement("div");
+      stage.className = "bab-stage";
+      body.appendChild(stage);
 
       wrap.appendChild(progressBar);
       wrap.appendChild(toc);
@@ -288,44 +264,127 @@
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tocHeader.click(); }
       });
 
-      // Auto-close ToC setelah klik link pada mobile
-      wrap.querySelectorAll(".buku-toc-link").forEach(link => {
-        link.addEventListener("click", () => {
-          if (window.innerWidth < 768) {
-            tocEl?.classList.remove("open");
-            tocHeader?.setAttribute("aria-expanded", "false");
+      const tocLinks     = wrap.querySelectorAll(".buku-toc-link");
+      const progressFill = document.getElementById("buku-progress-fill");
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+      const storeKey     = `rp_bab_${book.slug}`;
+      let current = -1;
+
+      function buildChapter(idx) {
+        const ch   = chapters[idx];
+        const prev = idx > 0 ? chapters[idx - 1] : null;
+        const next = idx < chapters.length - 1 ? chapters[idx + 1] : null;
+
+        const section = document.createElement("section");
+        section.className = "bab-section";
+        section.id        = ch.id;
+        section.setAttribute("aria-label", `Bab ${ch.num}: ${ch.title}`);
+        section.innerHTML = `
+          <div class="bab-header">
+            <span class="bab-num-label">Bab ${ch.num} dari ${chapters.length}</span>
+            <h2 class="bab-judul-display" tabindex="-1">${esc(ch.title)}</h2>
+          </div>
+          <div class="bab-isi-display">${ch.content}</div>
+          <nav class="bab-pager" aria-label="Navigasi bab">
+            ${prev ? `
+            <button type="button" class="bab-pager-btn bab-pager-prev" data-go="${idx - 1}"
+              aria-label="Kembali ke ${esc(prev.title)}">
+              <span class="bab-pager-hint">← Bab sebelumnya</span>
+              <span class="bab-pager-title">${esc(prev.title)}</span>
+            </button>` : `<span></span>`}
+            ${next ? `
+            <button type="button" class="bab-pager-btn bab-pager-next" data-go="${idx + 1}"
+              aria-label="Lanjut ke ${esc(next.title)}">
+              <span class="bab-pager-hint">Bab berikutnya →</span>
+              <span class="bab-pager-title">${esc(next.title)}</span>
+            </button>` : `
+            <div class="bab-finish">🎉 Selesai membaca</div>`}
+          </nav>`;
+        section.querySelectorAll("[data-go]").forEach(btn =>
+          btn.addEventListener("click", () => goToChapter(Number(btn.dataset.go), { push: true }))
+        );
+        return section;
+      }
+
+      function updateProgress() {
+        if (!progressFill) return;
+        const rect  = stage.getBoundingClientRect();
+        const total = Math.max(1, rect.height - window.innerHeight * 0.6);
+        const inCh  = Math.min(1, Math.max(0, -rect.top / total));
+        const pct   = ((Math.max(current, 0) + inCh) / chapters.length) * 100;
+        progressFill.style.width = Math.min(100, pct).toFixed(1) + "%";
+      }
+
+      function goToChapter(idx, opts = {}) {
+        if (idx < 0 || idx >= chapters.length || idx === current) return;
+        const first     = current === -1;
+        const direction = idx > current ? "next" : "prev";
+        const old       = stage.firstElementChild;
+        const fresh     = buildChapter(idx);
+        const animate   = !first && !reduceMotion.matches;
+        current = idx;
+
+        tocLinks.forEach(l => {
+          const on = l.dataset.tocId === chapters[idx].id;
+          l.classList.toggle("active", on);
+          if (on) l.setAttribute("aria-current", "true"); else l.removeAttribute("aria-current");
+        });
+
+        const show = () => {
+          stage.replaceChildren(fresh);
+          if (animate) {
+            fresh.classList.add(direction === "next" ? "bab-enter-next" : "bab-enter-prev");
+            fresh.addEventListener("animationend", () =>
+              fresh.classList.remove("bab-enter-next", "bab-enter-prev"), { once: true });
           }
+          if (!first) {
+            // Mulai dari awal bab (bawah header situs, atas panel baca)
+            const top = panel.getBoundingClientRect().top + window.scrollY - 70;
+            window.scrollTo({ top: Math.max(0, top), behavior: "auto" });
+            fresh.querySelector(".bab-judul-display")?.focus({ preventScroll: true });
+          }
+          updateProgress();
+        };
+
+        if (old && animate) {
+          old.classList.add(direction === "next" ? "bab-exit-next" : "bab-exit-prev");
+          setTimeout(show, 180);
+        } else {
+          show();
+        }
+
+        try { localStorage.setItem(storeKey, String(idx)); } catch (_) {}
+        if (opts.push) history.pushState({ bab: idx }, "", `#${chapters[idx].id}`);
+      }
+
+      // Klik ToC → pindah bab (bukan scroll)
+      tocLinks.forEach(link => {
+        link.addEventListener("click", e => {
+          e.preventDefault();
+          const idx = chapters.findIndex(c => c.id === link.dataset.tocId);
+          goToChapter(idx, { push: true });
+          tocEl?.classList.remove("open");
+          tocHeader?.setAttribute("aria-expanded", "false");
         });
       });
 
-      // ── Progress bar + ToC aktif via IntersectionObserver ──
-      const sectionEls  = wrap.querySelectorAll(".bab-section");
-      const tocLinks    = wrap.querySelectorAll(".buku-toc-link");
-      const progressFill = document.getElementById("buku-progress-fill");
-
-      // Progress membaca berdasarkan scroll dalam wrap
-      wrap.addEventListener("scroll", () => {
-        const { scrollTop, scrollHeight, clientHeight } = wrap;
-        const pct = scrollHeight <= clientHeight
-          ? 100
-          : Math.min(100, (scrollTop / (scrollHeight - clientHeight)) * 100);
-        if (progressFill) progressFill.style.width = pct.toFixed(1) + "%";
+      // Tombol back/forward browser
+      window.addEventListener("popstate", () => {
+        const i = chapters.findIndex(c => `#${c.id}` === location.hash);
+        goToChapter(i >= 0 ? i : 0);
       });
 
-      // Highlight ToC aktif berdasarkan bab yang paling dekat ke viewport
-      const observer = new IntersectionObserver(
-        entries => {
-          entries.forEach(entry => {
-            if (!entry.isIntersecting) return;
-            const id = entry.target.id;
-            tocLinks.forEach(l => {
-              l.classList.toggle("active", l.dataset.tocId === id);
-            });
-          });
-        },
-        { root: wrap, rootMargin: "-10% 0px -80% 0px", threshold: 0 }
-      );
-      sectionEls.forEach(s => observer.observe(s));
+      window.addEventListener("scroll", updateProgress, { passive: true });
+
+      // Bab awal: dari #bab-N, atau bab terakhir yang dibaca, atau bab 1
+      let startIdx = chapters.findIndex(c => `#${c.id}` === location.hash);
+      if (startIdx < 0) {
+        try {
+          const saved = parseInt(localStorage.getItem(storeKey), 10);
+          if (saved > 0 && saved < chapters.length) startIdx = saved;
+        } catch (_) {}
+      }
+      goToChapter(startIdx >= 0 ? startIdx : 0);
 
     } else {
       // ── Format lama: dump langsung sebagai satu blok ─────────
