@@ -561,7 +561,7 @@
     // Fetch data buku
     let book;
     try {
-      const res = await fetch(`${getApiBase()}/api/books/${encodeURIComponent(slug)}`);
+      const res = await fetch(`${getApiBase()}/api/books/${encodeURIComponent(slug)}`, { cache: "no-cache" });
       if (!res.ok) throw new Error(`${res.status}`);
       book = await res.json();
     } catch (e) {
