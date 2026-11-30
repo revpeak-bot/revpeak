@@ -109,7 +109,7 @@
   // API
   // ──────────────────────────────────────────────────────────────
   async function apiFetchLib(path) {
-    const res = await fetch(getApiBase() + path);
+    const res = await fetch(getApiBase() + path, { cache: "no-cache" });
     if (!res.ok) throw new Error(`API error ${res.status}`);
     return res.json();
   }
